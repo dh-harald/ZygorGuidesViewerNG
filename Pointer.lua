@@ -534,14 +534,8 @@ local MINIMAP_SIZE = {
     outdoor = { [0] = 466 + 2/3, [1] = 400, [2] = 333 + 1/3, [3] = 266 + 2/3, [4] = 200, [5] = 133 + 1/3 },
 }
 
--- Indoor or outdoor, as LibHereBeDragons-Pins-1.0 (loaded by TomTom) decided it for its own
--- minimap pins; outdoor without it, which is also what it answers on Unreal Azeroth.
 local function MinimapEnvironment()
-    local pins = LibStub("LibHereBeDragons-Pins-1.0", true)
-    if pins and pins.GetMinimapEnvironment then
-        return (pins:GetMinimapEnvironment()) or "outdoor"
-    end
-    return "outdoor"
+    return ZGV:IsIndoors() and "indoor" or "outdoor"
 end
 
 -- A set of dot textures on one map. Coordinates are in the parent's units, y growing downward,

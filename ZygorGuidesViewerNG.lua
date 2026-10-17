@@ -971,6 +971,7 @@ ZGV:RegisterEvent("PLAYER_XP_UPDATE", "OnPlayerXPChanged")
 -- subzone()/zone() conditions change with the player's position, warlockpet() with the pet,
 -- learnspell/learnpetspell goals with the player's and the pet's spellbook.
 function ZGV:OnZoneChanged()
+    ZGV:ForgetIndoors()
     ZGV:UpdateFrame()
 end
 ZGV:RegisterEvent("ZONE_CHANGED", "OnZoneChanged")

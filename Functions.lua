@@ -40,3 +40,32 @@ function ZGV:GetItemCount(itemID)
     end
     return total
 end
+
+-- Neither client has IsIndoors. The minimap keeps its outdoor zoom in the minimapZoom cvar and its
+-- indoor zoom in minimapInsideZoom, and Minimap:SetZoom updates only the one for where the player
+-- is. As Astrolabe and LibHereBeDragons-Pins do: when the two are equal, the zoom is moved one
+-- level and back, and whichever cvar followed tells the answer. SetZoom fires no event. The answer
+-- is kept until MINIMAP_UPDATE_ZOOM (entering or leaving a building) or a zone change.
+local indoors
+function ZGV:IsIndoors()
+    if IsIndoors then return IsIndoors() and true or false end
+    if indoors == nil then
+        local zoom = Minimap:GetZoom()
+        if GetCVar("minimapZoom") == GetCVar("minimapInsideZoom") then
+            if zoom < 2 then Minimap:SetZoom(zoom + 1) else Minimap:SetZoom(zoom - 1) end
+        end
+        indoors = tonumber(GetCVar("minimapZoom")) ~= Minimap:GetZoom()
+        Minimap:SetZoom(zoom)
+    end
+    return indoors
+end
+
+function ZGV:ForgetIndoors()
+    indoors = nil
+end
+
+function ZGV:OnMinimapZoomUpdate()
+    indoors = nil
+    ZGV:UpdateFrame()
+end
+ZGV:RegisterEvent("MINIMAP_UPDATE_ZOOM", "OnMinimapZoomUpdate")

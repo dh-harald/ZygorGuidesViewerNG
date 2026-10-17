@@ -172,6 +172,10 @@ local function BuildConditionEnv()
     env.zone = function(name) return GetRealZoneText() == name end
     env.warlockpet = function(family) return UnitExists("pet") and UnitCreatureFamily("pet") == family end
     env._G = getfenv(0)
+    if not IsIndoors then
+        -- The guides call _G.IsIndoors(), which neither client has.
+        env._G = setmetatable({ IsIndoors = function() return ZGV:IsIndoors() end }, { __index = env._G })
+    end
     for name, fn in pairs(QUEST_CONDITION_FUNCS) do
         env[name] = fn
     end
@@ -223,13 +227,9 @@ local function CompileExpression(text)
     return compiled or nil
 end
 
--- Runs a compiled condition in a fresh environment. indoors, when given, is what the
--- environment's _G.IsIndoors() answers. Returns ok, result.
-local function RunExpression(chunk, indoors)
+-- Runs a compiled condition in a fresh environment. Returns ok, result.
+local function RunExpression(chunk)
     local env = BuildConditionEnv()
-    if indoors ~= nil then
-        env._G = setmetatable({ IsIndoors = function() return indoors end }, { __index = env._G })
-    end
     setfenv(chunk, env)
     local ok, result = pcall(chunk)
     return ok, result and true or false
@@ -306,18 +306,7 @@ local function EvaluateCondition(text, fallback)
     -- Not a bare race/class list either -- try it as a general boolean expression
     -- (and/or/not/parens/comparisons/itemcount/haveq/completedq/readyq/level).
     local chunk = CompileExpression(text)
-    if chunk and not IsIndoors and string.find(text, "IsIndoors", 1, true) then
-        -- Neither client has IsIndoors, which the guides call as _G.IsIndoors() (e.g.
-        -- 'subzone("Echo Ridge Mine") and _G.IsIndoors()'). The condition is evaluated as if
-        -- indoors and as if outdoors: when both agree, that is the answer; otherwise it is
-        -- unknown and the fallback applies, without a warning.
-        local okIn, resultIn = RunExpression(chunk, true)
-        local okOut, resultOut = RunExpression(chunk, false)
-        if okIn and okOut then
-            if resultIn == resultOut then return resultIn end
-            return fallback
-        end
-    elseif chunk then
+    if chunk then
         local ok, result = RunExpression(chunk)
         if ok then return result end
     end
