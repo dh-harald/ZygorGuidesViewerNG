@@ -134,6 +134,15 @@ local function AttachIcons(dialog, s)
     end
 end
 
+-- StaticPopup_Show sizes the dialog from the text's GetHeight(), which Unreal Azeroth multiplies
+-- by the effective scale. The buttons sit at the text's real bottom, so the height is measured
+-- from them, with the 16 the dialog keeps below its buttons.
+local function FitDialogToButtons(dialog)
+    if not ZGV.IsUA then return end
+    local button = getglobal(dialog:GetName() .. "Button1")
+    dialog:SetHeight(dialog:GetTop() - button:GetBottom() + 16)
+end
+
 local function DetachIcons()
     if not oldIcon then return end
     oldIcon:Hide()
@@ -187,6 +196,7 @@ ShowNextSuggestion = function()
     end
     dialog.data = s
     AttachIcons(dialog, s)
+    FitDialogToButtons(dialog)
     popupVisible = true
 end
 
