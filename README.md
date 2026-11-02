@@ -85,7 +85,8 @@ a different version may use DSL commands this viewer does not implement yet.
 
 Each guide file registers itself through `ZGV:RegisterGuide` when it loads, so no further
 wiring is needed. `Guides/*.lua` is gitignored, so a guide you drop in cannot be committed by
-accident.
+accident. Keep `Horde` or `Alliance` in the file name, as Zygor's own files do: the first login
+after a 1.12.1 client start reads the faction from it.
 
 ## Slash commands
 
@@ -151,13 +152,9 @@ This is a leveling-guide viewer, not a full Zygor replacement:
 - **Quest-completion tracking has no memory before the addon was first run.** Without a
   live "was this quest ever completed" API, it can only learn about completions it
   personally observes happen — nothing retroactive. Some server cores expose a bulk-sync
-  extension that would fix this; it's wired up as `/zygor qqc`, but not available on the
-  server this was built against.
-- **A first-login-only bug**: right after logging in on a fresh character, the two bundled
-  guide files can occasionally register 0 guides ("Loaded 0 guides" in chat) because the
-  vanilla client hasn't populated faction info yet at the exact moment they load.
-  Re-opening the guide selection dropdown (or a `/reload`) after login fixes it for that
-  session. Unresolved by design for now — flagged here rather than silently patched over.
+  extension that would fix this; it's wired up as `/zygor qqc`, but it is not available on
+  the 1.12.1 server this was built against, and on Unreal Azeroth the request currently
+  gets no answer.
 - **The Talent Advisor is untested in-game** so far, on every client. It covers your own
   talents only (vanilla has no pet talents, glyphs, dual spec or talent preview).
 - Gear Advisor scoring uses Zygor Classic's per-spec stat weights for the spec you pick

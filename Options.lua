@@ -4,9 +4,9 @@
 -- (ZGV.ConfigTable.args.<group>), which LibConfig-1.0 and AceConfigDialog-3.0 both show as
 -- a page of its own, nested under the addon's entry in the sidebar tree.
 
--- ZGV.registeredguides is fully populated at addon-load time (every guide file's
--- RegisterGuide call runs before OnInitialize/OnEnable) and never changes after that, so
--- this only ever needs building once instead of on every dropdown open (168 guides today --
+-- ZGV.registeredguides is fully populated by the time ZGV:OnEnable picks a guide and never
+-- changes after that, so this only ever needs building once instead of on every dropdown
+-- open (168 guides today --
 -- rebuilding the same table from scratch each time was real, avoidable overhead).
 local guideTitlesCache
 

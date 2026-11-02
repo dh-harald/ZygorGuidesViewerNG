@@ -65,6 +65,7 @@ TalentAdvisor-Registering.lua
 TalentAdvisor.lua
 TalentAdvisor-Popout.lua
 
+Compat\FirstLoginGuides.lua
 Guides\Autoload.xml
 TalentBuilds\Autoload.xml
 
