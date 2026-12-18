@@ -171,6 +171,11 @@ local function BuildConditionEnv()
     local env = {}
     env.itemcount = function(id) return ZGV:GetItemCount(id) end
     env.weaponskill = function(tag) return ZGV:GetWeaponSkill(tag) end
+    env.skill = function(name) return (ZGV:GetSkillRank(name)) end
+    env.skillmax = function(name)
+        local _, maxrank = ZGV:GetSkillRank(name)
+        return maxrank
+    end
     env.hasprof = function(name, minlevel) return ZGV:GetSkillRank(name) >= (minlevel or 1) end
     -- The reference prompts to open each profession window once for its gold guides; there
     -- is no profession scan here, so there is never anything left to scan.
