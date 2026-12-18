@@ -91,8 +91,15 @@ local function AddGoal(goal, itemactions, npcactions, seen)
     action.list = nil
 end
 
+-- The icons come from the bag and spellbook snapshots in Functions.lua, as the bar is rebuilt
+-- on every render; Click and Pickup look the item or spell up again.
 local function ItemTexture(action)
-    local bag, slot = FindBagItem(action)
+    local bag, slot
+    if action.itemid then
+        bag, slot = ZGV:GetBagItemSlot(action.itemid)
+    else
+        bag, slot = FindBagItem(action)
+    end
     if bag then return (GetContainerItemInfo(bag, slot)) end
     if action.itemid then
         local _, _, _, _, _, _, _, _, texture = GetItemInfo(action.itemid)
@@ -101,7 +108,7 @@ local function ItemTexture(action)
 end
 
 local function SpellTexture(action)
-    local index = FindSpell(action.name)
+    local index = ZGV:GetSpellbookIndex(action.name)
     return index and GetSpellTexture(index, BOOKTYPE_SPELL)
 end
 

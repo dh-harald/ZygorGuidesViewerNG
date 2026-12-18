@@ -20,25 +20,69 @@ end
 -- vanilla API). Bags 0-4 only (backpack + the 4 external bag slots vanilla has); doesn't
 -- count the bank, matching the "am I currently carrying N of these" intent of collect/
 -- trash goals and the itemcount() condition function.
-function ZGV:GetItemCount(itemID)
-    itemID = tonumber(itemID)
-    if not itemID then return 0 end
+--
+-- One scan records every carried item's count and its first bag and slot, by item ID, and
+-- serves every question until the bags change: ZGV:ForgetBagContents, called on BAG_UPDATE
+-- (Item-Upgrades.lua), drops it. A render asks for several items, the guide progress walk for
+-- every collect goal of the guide.
+local bagCounts, bagSlots
 
-    local total = 0
+local function ReadBags()
+    bagCounts, bagSlots = {}, {}
     for bag = 0, 4 do
-        local slots = GetContainerNumSlots(bag)
-        for slot = 1, (slots or 0) do
+        for slot = 1, (GetContainerNumSlots(bag) or 0) do
             local link = GetContainerItemLink(bag, slot)
-            if link then
-                local linkID = tonumber(string.match(link, "item:(%d+)"))
-                if linkID == itemID then
-                    local _, count = GetContainerItemInfo(bag, slot)
-                    total = total + (count or 1)
-                end
+            local id = link and tonumber(string.match(link, "item:(%d+)"))
+            if id then
+                local _, count = GetContainerItemInfo(bag, slot)
+                bagCounts[id] = (bagCounts[id] or 0) + (count or 1)
+                if not bagSlots[id] then bagSlots[id] = { bag, slot } end
             end
         end
     end
-    return total
+end
+
+function ZGV:GetItemCount(itemID)
+    itemID = tonumber(itemID)
+    if not itemID then return 0 end
+    if not bagCounts then ReadBags() end
+    return bagCounts[itemID] or 0
+end
+
+-- The first bag and slot holding the item, from the same scan. For display only: an action that
+-- uses or moves the item reads the bags itself, since BAG_UPDATE may not have arrived yet.
+function ZGV:GetBagItemSlot(itemID)
+    itemID = tonumber(itemID)
+    if not itemID then return end
+    if not bagCounts then ReadBags() end
+    local pos = bagSlots[itemID]
+    if pos then return pos[1], pos[2] end
+end
+
+function ZGV:ForgetBagContents()
+    bagCounts, bagSlots = nil, nil
+end
+
+-- The player's spellbook by spell name: the index of the spell's highest rank. Read once and
+-- kept until SPELLS_CHANGED (ZGV:ForgetSpellbook). As with the bag slots, an index is only for
+-- display and completion checks; casting or picking up a spell looks it up again.
+local spellbook
+
+function ZGV:GetSpellbookIndex(name)
+    if not name then return end
+    if not spellbook then
+        spellbook = {}
+        for i = 1, 300 do
+            local spell = GetSpellName(i, BOOKTYPE_SPELL)
+            if not spell then break end
+            spellbook[spell] = i
+        end
+    end
+    return spellbook[name]
+end
+
+function ZGV:ForgetSpellbook()
+    spellbook = nil
 end
 
 -- Neither client has IsIndoors. The minimap keeps its outdoor zoom in the minimapZoom cvar and its

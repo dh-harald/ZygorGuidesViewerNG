@@ -42,15 +42,27 @@ if client >= 10000 and client <= 11300 then -- 1.12.x (no classic support)
     ZGV.maxlevel = 60
 end
 
--- ZGV.throttling: supporting variables for protecting some events/functions to call too frequently
-ZGV.throttling = {
-    ["QUEST_LOG_UPDATE"] = {
-        ["delay"] = 0.2,
-        ["tries"] = 0,
-        ["retry"] = 2, -- disable throttling for 2 tries
-        ["tick"] = -1  -- starts with 0 on /reload
-    }
-}
+-- Returns a function that asks for fn to run. However often it is asked, fn runs once, on a
+-- later frame, and never sooner than interval seconds after its previous run; a request made
+-- while fn runs is served by a further run. Driven by a hidden frame's OnUpdate, which only
+-- fires while the frame is shown.
+function ZGV:NewDeferred(fn, interval)
+    interval = interval or 0
+    local frame = CreateFrame("Frame")
+    frame:Hide()
+    local due, last = 0, nil
+    frame:SetScript("OnUpdate", function()
+        if GetTime() < due then return end
+        frame:Hide()
+        last = GetTime()
+        fn()
+    end)
+    return function()
+        if frame:IsShown() then return end
+        due = last and (last + interval) or 0
+        frame:Show()
+    end
+end
 
 ZGV.LDB = LibStub("LibDataBroker-1.1"):NewDataObject("ZGVLDB", {
     type = "launcher",
@@ -352,9 +364,9 @@ function ZGV:StepForward(mode)
 
     -- The end of the guide, with no next guide to load (none named, or the named one is not
     -- among the loaded guides): stay on the last step, as ZygorGuidesViewerClassic does, and
-    -- let a left click on Next open the options window (guide selection: Guide Viewer page). UpdateFrame returns right after an
-    -- automatic StepForward, so the frame is redrawn here. A run that passed completed steps
-    -- before the end lands on the last of them below.
+    -- let a left click on Next open the options window (guide selection: Guide Viewer page).
+    -- DoUpdateFrame returns right after an automatic StepForward, so the frame is redrawn here.
+    -- A run that passed completed steps before the end lands on the last of them below.
     if not landed then
         if not mode then ZGV:OpenOptions() end
         ZGV:UpdateFrame(true)
@@ -640,14 +652,55 @@ local function GetRow(content, index)
     return row
 end
 
+-- The guide's progress, as ZygorGuidesViewerClassic's progress bar shows it in its default
+-- "steps" mode: the completed share of the steps this character has. A step whose goals are
+-- all hidden from this character is not counted. It walks every goal of the guide, so, as in
+-- Classic, it is only recomputed when the guide or the current step changes.
+local progressGuide, progressStepNum
+local function GuideProgress(guide)
+    local count, done = 0, 0
+    for _, step in ipairs(guide.steps) do
+        local complete = step:IsComplete()
+        local counted = false
+        for _, goal in ipairs(step.goals) do
+            if goal.status ~= "hidden" then
+                counted = true
+                break
+            end
+        end
+        if counted then
+            count = count + 1
+            if complete then done = done + 1 end
+        end
+    end
+    return count > 0 and (done / count) or 0
+end
+
+-- UpdateFrame's requests, served by one DoUpdateFrame on the next frame.
+local pendingSkipAutoAdvance
+local requestFrameUpdate = ZGV:NewDeferred(function()
+    local skip = pendingSkipAutoAdvance
+    pendingSkipAutoAdvance = nil
+    ZGV:DoUpdateFrame(skip)
+end)
+
+--- Asks for the viewer to be rendered (ZGV:DoUpdateFrame). Every request made until then is
+-- served by that one render: a single kill fires PLAYER_XP_UPDATE and several
+-- QUEST_LOG_UPDATEs, each of which asks. skipAutoAdvance holds for the render when any of the
+-- requests passed it.
+function ZGV:UpdateFrame(skipAutoAdvance)
+    if skipAutoAdvance then pendingSkipAutoAdvance = true end
+    requestFrameUpdate()
+end
+
 --- Renders ZGV.CurrentGuide/CurrentStep into the viewer frame: guide name, step number,
 -- one row per visible goal (colored/icon'd by action type and completion status), the
--- progress bar (current step's goal-completion ratio -- whole-guide completion would need
--- Guide:GetCompletion, which isn't ported), and resizes the frame to fit the row count.
+-- progress bar (GuideProgress), and resizes the frame to fit the row count. Called through
+-- ZGV:UpdateFrame, never directly.
 -- skipAutoAdvance: set by ZGV:StepForward/StepBack for the frame drawn right after moving, so
 -- the landing step stays put for that render; later renders are held back by ZGV.pause
 -- (see ZGV:StepForward) instead.
-function ZGV:UpdateFrame(skipAutoAdvance)
+function ZGV:DoUpdateFrame(skipAutoAdvance)
     local content = ZygorGuidesViewerNGFrameContent
 
     if not ZGV.CurrentGuide or not ZGV.CurrentStep then
@@ -656,6 +709,7 @@ function ZGV:UpdateFrame(skipAutoAdvance)
         ZygorGuidesViewerNGFrameNavBarPrevButton:Disable()
         ZygorGuidesViewerNGFrameNavBarNextButton:Disable()
         for i, row in ipairs(rows) do row:Hide() end
+        progressGuide, progressStepNum = nil, nil
         ZygorGuidesViewerNGFrameProgressBar:SetValue(0)
         ZGV:ShowMarkers({})
         ZGV.ActionBar:Update()
@@ -896,16 +950,10 @@ function ZGV:UpdateFrame(skipAutoAdvance)
 
     for i = rowIndex + 1, table.getn(rows) do rows[i]:Hide() end
 
-    -- Whole-guide progress (steps done / total steps), not just the current step's goals --
-    -- re-walks every step on each render, which could get slow on a very long guide; revisit
-    -- with caching if that's noticeable.
-    local guideSteps = ZGV.CurrentGuide.steps
-    local guideTotal = table.getn(guideSteps)
-    local guideComplete = 0
-    for i, s in ipairs(guideSteps) do
-        if s:IsComplete() then guideComplete = guideComplete + 1 end
+    if ZGV.CurrentGuide ~= progressGuide or ZGV.CurrentStepNum ~= progressStepNum then
+        progressGuide, progressStepNum = ZGV.CurrentGuide, ZGV.CurrentStepNum
+        ZygorGuidesViewerNGFrameProgressBar:SetValue(GuideProgress(ZGV.CurrentGuide))
     end
-    ZygorGuidesViewerNGFrameProgressBar:SetValue(guideTotal > 0 and (guideComplete / guideTotal) or 0)
 
     -- A goal clicked in the viewer (see RenderGoal's clickable rows above) wins over the
     -- automatic pick, but only while it still points at a goal that's
@@ -983,4 +1031,10 @@ function ZGV:OnPlayerPetChanged()
 end
 ZGV:RegisterEvent("UNIT_PET", "OnPlayerPetChanged")
 ZGV:RegisterEvent("PET_BAR_UPDATE", "OnPlayerPetChanged")
-ZGV:RegisterEvent("SPELLS_CHANGED", "OnPlayerPetChanged")
+
+-- The only SPELLS_CHANGED handler on ZGV: it also drops the spellbook snapshot (Functions.lua).
+function ZGV:OnSpellsChanged()
+    ZGV:ForgetSpellbook()
+    ZGV:UpdateFrame()
+end
+ZGV:RegisterEvent("SPELLS_CHANGED", "OnSpellsChanged")

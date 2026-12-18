@@ -6,9 +6,10 @@
 -- Not supported: #include / leechsteps (cross-guide step reuse), macro guides, scripts and
 -- models. Goal-level |sticky (force_sticky) is parsed and stored, but nothing acts on it.
 --
--- Conditions (|only, |if, |complete, |condition, |stickyif) are evaluated live by
--- EvaluateCondition below. Sticky steps (stickystart/stickystop/step-level sticky) collect
--- step.sticky_labels, which Guide:Parse resolves into step.stickies.
+-- Conditions (|only, |if, |complete, |condition, |stickyif) become functions through
+-- MakeCondition below, which answer from the live game state on every call. Sticky steps
+-- (stickystart/stickystop/step-level sticky) collect step.sticky_labels, which Guide:Parse
+-- resolves into step.stickies.
 --
 -- map/goto/at take the "[ZoneName ]x,y[<dist|>dist]" form (no floor or dungeon level),
 -- resolved through Data/ZoneIDs.lua. A missing zone name inherits the last zone resolved
@@ -67,9 +68,10 @@ end
 Parser.ParseZoneXY = ParseZoneXY
 
 -- Stand-in for the reference's condition system (ZGV.Parser.ConditionEnv/MakeCondition).
--- Evaluated FRESH every time (not baked in once at parse time -- see Goal:IsVisible in
--- Goal.lua, which calls EvaluateCondition live), since quest state and level change
--- during a session. Handles, in order:
+-- The condition text is taken apart once, at parse time, into a function; the function is
+-- called on every visibility or completion check (see Goal:IsVisible in Goal.lua) and reads
+-- the live game state each time, since quest state and level change during a session. A
+-- race/class answer is kept once the client knows both, as neither changes. Handles, in order:
 --   - a bare class/race name, or comma list of them, OR'd ("|only if Priest",
 --     "|only Priest,Paladin") -- kept as plain word-matching, no function needed, matching
 --     how the reference itself treats race/class specially (word-substitution before
@@ -106,20 +108,26 @@ local RACE_CLASS_WORDS = {
 }
 local RACE_CLASS_ALIASES = { undead = "scourge" }
 
+-- The player's class and race as lowercase words ({ warrior = true, scourge = true }), read once:
+-- neither changes during a session. nil while the client cannot tell them yet.
+local playerWords
+local function PlayerWords()
+    if playerWords then return playerWords end
+    local _, class = UnitClass("player")
+    local _, race = UnitRace("player")
+    if not (class and race) then return nil end
+    race = string.lower((string.gsub(race, "[%s%-']", "")))
+    playerWords = {
+        [string.lower(class)] = true,
+        [RACE_CLASS_ALIASES[race] or race] = true,
+    }
+    return playerWords
+end
+
 local function PlayerMatchesWord(word)
     word = RACE_CLASS_ALIASES[word] or word
-
-    local _, class = UnitClass("player")
-    if class and string.lower(class) == word then return true end
-
-    local _, race = UnitRace("player")
-    if race then
-        race = string.lower((string.gsub(race, "[%s%-']", "")))
-        race = RACE_CLASS_ALIASES[race] or race
-        if race == word then return true end
-    end
-
-    return false
+    local words = PlayerWords()
+    return words and words[word] or false
 end
 
 -- Quest-condition functions, matching the reference ConditionEnv's haveq/completedq/
@@ -153,15 +161,14 @@ local RACE_CLASS_CANONICAL = {
     "Human", "Dwarf", "NightElf", "Gnome", "Orc", "Undead", "Scourge", "Tauren", "Troll",
 }
 
+-- The one environment every compiled condition runs in. Its functions read live state when
+-- called; the plain values (level, walking, the race/class words) are refreshed by
+-- ConditionEnv before each run.
+local conditionEnv
+local conditionEnvWords = false
+
 local function BuildConditionEnv()
     local env = {}
-    for _, name in ipairs(RACE_CLASS_CANONICAL) do
-        env[name] = PlayerMatchesWord(string.lower(name))
-    end
-    env.level = ZGV:GetPlayerPreciseLevel()
-    -- As in ZygorGuidesViewerClassic: route hints ("|only if walking") show unless the
-    -- player is flying.
-    env.walking = not (IsFlying and IsFlying())
     env.itemcount = function(id) return ZGV:GetItemCount(id) end
     env.weaponskill = function(tag) return ZGV:GetWeaponSkill(tag) end
     env.hasprof = function(name, minlevel) return ZGV:GetSkillRank(name) >= (minlevel or 1) end
@@ -179,6 +186,25 @@ local function BuildConditionEnv()
     for name, fn in pairs(QUEST_CONDITION_FUNCS) do
         env[name] = fn
     end
+    return env
+end
+
+local function ConditionEnv()
+    local env = conditionEnv
+    if not env then
+        env = BuildConditionEnv()
+        conditionEnv = env
+    end
+    if not conditionEnvWords then
+        for _, name in ipairs(RACE_CLASS_CANONICAL) do
+            env[name] = PlayerMatchesWord(string.lower(name))
+        end
+        conditionEnvWords = PlayerWords() ~= nil
+    end
+    env.level = ZGV:GetPlayerPreciseLevel()
+    -- As in ZygorGuidesViewerClassic: route hints ("|only if walking") show unless the
+    -- player is flying.
+    env.walking = not (IsFlying and IsFlying())
     return env
 end
 
@@ -213,24 +239,23 @@ local function ExpandRaceClassPairs(text)
     return table.concat(result)
 end
 
--- Compiled chunks are cached by source text (loadstring isn't cheap, and the same
--- condition text is re-evaluated on every visibility check); the environment is rebound
--- fresh via setfenv on every call instead, since level/quest/item state changes live.
+-- Compiled chunks are cached by source text, and all of them run in the one ConditionEnv, so
+-- each is bound to it once.
 local compiledExpressions = {}
 local function CompileExpression(text)
     local compiled = compiledExpressions[text]
     if compiled == nil then
         local chunk = loadstring("return ("..ExpandRaceClassPairs(text)..")")
+        if chunk then setfenv(chunk, ConditionEnv()) end
         compiled = chunk or false
         compiledExpressions[text] = compiled
     end
     return compiled or nil
 end
 
--- Runs a compiled condition in a fresh environment. Returns ok, result.
+-- Runs a compiled condition with the environment's values brought up to date. Returns ok, result.
 local function RunExpression(chunk)
-    local env = BuildConditionEnv()
-    setfenv(chunk, env)
+    ConditionEnv()
     local ok, result = pcall(chunk)
     return ok, result and true or false
 end
@@ -243,76 +268,111 @@ local function ReportUnknownCondition(text)
     end
 end
 
+local LEVEL_OPS = {
+    [">="] = function(a, b) return a >= b end,
+    ["<="] = function(a, b) return a <= b end,
+    [">"] = function(a, b) return a > b end,
+    ["<"] = function(a, b) return a < b end,
+    ["=="] = function(a, b) return a == b end,
+    ["="] = function(a, b) return a == b end,
+    ["~="] = function(a, b) return a ~= b end,
+    ["!="] = function(a, b) return a ~= b end,
+}
+
+local function Trim(s)
+    return (string.gsub(s, "^%s*(.-)%s*$", "%1"))
+end
+
+-- Turns a condition into a function that answers it from the live game state whenever it is
+-- called. The text is taken apart here, once; the returned function only does the check.
 -- text is everything after "only"/"if"/"complete" (the leading "if " is stripped if present).
--- fallback is returned for a condition that cannot be evaluated; it defaults to true.
-local function EvaluateCondition(text, fallback)
+-- fallback is answered for a condition that cannot be evaluated; it defaults to true.
+local function MakeCondition(text, fallback)
     if fallback == nil then fallback = true end
     text = string.gsub(text, "^if%s+", "")
-    text = string.gsub(text, "^%s*(.-)%s*$", "%1")
+    text = Trim(text)
     local lower = string.lower(text)
+
+    local function unknown()
+        ReportUnknownCondition(text)
+        return fallback
+    end
 
     -- "level<op><number>"
     local op, num = string.match(lower, "^level%s*([<>=~]+)%s*(%d+)$")
     if op then
         num = tonumber(num)
-        local level = ZGV:GetPlayerPreciseLevel()
-        if op == ">=" then return level >= num
-        elseif op == "<=" then return level <= num
-        elseif op == ">" then return level > num
-        elseif op == "<" then return level < num
-        elseif op == "==" or op == "=" then return level == num
-        elseif op == "~=" or op == "!=" then return level ~= num
-        end
-        ReportUnknownCondition(text)
-        return fallback
+        local compare = LEVEL_OPS[op]
+        if not compare then return unknown end
+        return function() return compare(ZGV:GetPlayerPreciseLevel(), num) end
     end
 
-    -- "funcname(arg[,arg...])" -- quest-condition functions
+    -- "funcname(arg[,arg...])" -- quest-condition functions, any of the IDs will do
     local funcName, funcArgs = string.match(lower, "^(%a+)%s*%((.-)%)$")
     if funcName and QUEST_CONDITION_FUNCS[funcName] then
         local fn = QUEST_CONDITION_FUNCS[funcName]
-        local any = false
+        local ids = {}
         for arg in string.gmatch(funcArgs, "[^,]+") do
-            local id = tonumber((string.gsub(arg, "^%s*(.-)%s*$", "%1")))
-            if id and fn(id) then any = true end
+            local id = tonumber(Trim(arg))
+            if id then tinsert(ids, id) end
         end
-        return any
+        return function()
+            for _, id in ipairs(ids) do
+                if fn(id) then return true end
+            end
+            return false
+        end
     end
 
     -- Race/class word or comma list (OR'd), each entry optionally a two-word "Race Class"
-    -- combo (AND'd).
-    local anyKnown, anyMatch = false, false
+    -- combo (AND'd). The answer never changes once the client knows the player's race and class.
+    local alternatives = {}
     for word in string.gmatch(text, "[^,]+") do
-        word = string.gsub(word, "^%s*(.-)%s*$", "%1")
-
+        word = Trim(word)
         local w1, w2 = string.match(word, "^(%a+)%s+(%a+)$")
         if w1 and w2 then
             w1, w2 = string.lower(w1), string.lower(w2)
             if RACE_CLASS_WORDS[w1] and RACE_CLASS_WORDS[w2] then
-                anyKnown = true
-                if PlayerMatchesWord(w1) and PlayerMatchesWord(w2) then anyMatch = true end
+                tinsert(alternatives, { w1, w2 })
             end
         else
             local single = string.lower(word)
             if RACE_CLASS_WORDS[single] then
-                anyKnown = true
-                if PlayerMatchesWord(single) then anyMatch = true end
+                tinsert(alternatives, { single })
             end
         end
     end
-
-    if anyKnown then return anyMatch end
-
-    -- Not a bare race/class list either -- try it as a general boolean expression
-    -- (and/or/not/parens/comparisons/itemcount/haveq/completedq/readyq/level).
-    local chunk = CompileExpression(text)
-    if chunk then
-        local ok, result = RunExpression(chunk)
-        if ok then return result end
+    if table.getn(alternatives) > 0 then
+        local answer
+        return function()
+            if answer ~= nil then return answer end
+            local match = false
+            for _, alt in ipairs(alternatives) do
+                if PlayerMatchesWord(alt[1]) and (not alt[2] or PlayerMatchesWord(alt[2])) then
+                    match = true
+                    break
+                end
+            end
+            if PlayerWords() then answer = match end
+            return match
+        end
     end
 
-    ReportUnknownCondition(text)
-    return fallback
+    -- Not a bare race/class list either -- a general boolean expression
+    -- (and/or/not/parens/comparisons/itemcount/haveq/completedq/readyq/level).
+    local chunk = CompileExpression(text)
+    if not chunk then return unknown end
+    return function()
+        local ok, result = RunExpression(chunk)
+        if ok then return result end
+        return unknown()
+    end
+end
+Parser.MakeCondition = MakeCondition
+
+-- Answers a condition once, right now.
+local function EvaluateCondition(text, fallback)
+    return MakeCondition(text, fallback)()
 end
 Parser.EvaluateCondition = EvaluateCondition
 
@@ -534,7 +594,7 @@ function Parser:ParseEntry(guide)
                             -- The sticky step shows only while the condition holds (see
                             -- Step:CanBeSticky).
                             step.condition_sticky_raw = params
-                            step.condition_sticky = function() return EvaluateCondition(params) end
+                            step.condition_sticky = MakeCondition(params)
 
                         elseif cmd == "ZGV.DevStart()" or cmd == "ZGV.DevEnd()" then
                             -- Development-section markers of the guide data, not goals.
@@ -545,7 +605,7 @@ function Parser:ParseEntry(guide)
                             if linetip then
                                 -- Gates just the tip, as on a goal of its own.
                                 if cond then
-                                    linetip.condition_visible = function() return EvaluateCondition(cond) end
+                                    linetip.condition_visible = MakeCondition(cond)
                                 elseif not EvaluateCondition(params) then
                                     linetip.hidden = true
                                 end
@@ -566,10 +626,10 @@ function Parser:ParseEntry(guide)
                                 -- chunk this line) does it gate just that one goal.
                                 if goal then
                                     goal.condition_visible_raw = cond
-                                    goal.condition_visible = function() return EvaluateCondition(cond) end
+                                    goal.condition_visible = MakeCondition(cond)
                                 else
                                     step.condition_visible_raw = cond
-                                    step.condition_visible = function() return EvaluateCondition(cond) end
+                                    step.condition_visible = MakeCondition(cond)
                                 end
                             else
                                 -- "|only <race/class list>" (no "if"): race/class doesn't
@@ -594,7 +654,7 @@ function Parser:ParseEntry(guide)
                             if not goal then goal = {} end
                             goal.action = goal.action or "complete"
                             goal.condition_complete_raw = params
-                            goal.condition_complete = function() return EvaluateCondition(params, false) end
+                            goal.condition_complete = MakeCondition(params, false)
 
                         elseif cmd == "n" then
                             local target = ModifierTarget(goal)

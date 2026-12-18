@@ -189,13 +189,6 @@ end
 
 function ZGV:ScanQuestLog()
     if not ZGV.db then return end
-    if ((ZGV.throttling.QUEST_LOG_UPDATE.tries >= ZGV.throttling.QUEST_LOG_UPDATE.retry) and (ZGV.throttling.QUEST_LOG_UPDATE.tick > GetTime())) then
-        -- ZGV.throttling.QUEST_LOG_UPDATE.tries == ZGV.throttling.QUEST_LOG_UPDATE.tries + 1
-        return
-    else
-        ZGV.throttling.QUEST_LOG_UPDATE.tick = GetTime() + ZGV.throttling.QUEST_LOG_UPDATE.delay
-        ZGV.throttling.QUEST_LOG_UPDATE.tries = 0
-    end
 
     -- Keyed by resolved quest key (not title): multi-part chains where the next part
     -- reuses the exact same title (e.g. "A Humble Task" I/II, quest 752 then 753) would
@@ -339,4 +332,13 @@ function ZGV:OnQuestQueryComplete()
     ZGV:Print(string.format("QueryCompletedQuests: recorded %d completed quests.", count))
 end
 
-ZGV:RegisterEvent("QUEST_LOG_UPDATE", "ScanQuestLog")
+-- QUEST_LOG_UPDATE comes in bursts (a kill or a loot fires it several times), so it only asks
+-- for a scan: one runs on the next frame, at most every QUEST_SCAN_INTERVAL seconds, and the
+-- last update of a burst is always followed by one.
+local QUEST_SCAN_INTERVAL = 0.2
+local requestQuestScan = ZGV:NewDeferred(function() ZGV:ScanQuestLog() end, QUEST_SCAN_INTERVAL)
+
+function ZGV:OnQuestLogUpdate()
+    requestQuestScan()
+end
+ZGV:RegisterEvent("QUEST_LOG_UPDATE", "OnQuestLogUpdate")

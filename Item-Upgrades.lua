@@ -363,8 +363,10 @@ local function QueueFrameUpdate()
 end
 
 -- One AceEvent method per event: raw OnEvent handlers get no arguments on 1.12. This is the
--- only BAG_UPDATE handler on ZGV, so it serves both the gear scan and the viewer refresh.
+-- only BAG_UPDATE handler on ZGV, so it serves the bag snapshot (ZGV:GetItemCount), the gear
+-- scan and the viewer refresh.
 function ZGV:OnGearBagUpdate()
+    ZGV:ForgetBagContents()
     if not ZGV.db then return end
     QueueBagScan()
     QueueFrameUpdate()

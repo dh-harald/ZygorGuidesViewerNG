@@ -1,7 +1,7 @@
 -- Ported from the reference Zygor codebase's Goal.lua, scoped to leveling guides on 1.12.1.
 -- Dropped entirely (not needed for leveling): achievement-bound goals, scenario-bound goals.
 -- OR-logic goal groups are Step-level (see Step.lua); condition_visible/condition_complete are
--- evaluated by Parser.lua's EvaluateCondition. Coordinates are parsed and handed
+-- made into functions by Parser.lua's MakeCondition. Coordinates are parsed and handed
 -- to TomTom (Waypoints.lua), but arrival-based completion isn't computed here -- that would
 -- need a pathing/position library equivalent to LibRover.
 
@@ -409,12 +409,7 @@ GOALTYPES['learnspell'] = {
         if not self.spell and not self.spellid then return "'learnspell': no spell found" end
     end,
     iscomplete = function(self)
-        for i = 1, 300 do
-            local name = GetSpellName(i, BOOKTYPE_SPELL)
-            if not name then break end
-            if name == self.spell then return true, true end
-        end
-        return false, true
+        return ZGV:GetSpellbookIndex(self.spell) ~= nil, true
     end,
     gettext = function(self) return "Learn "..Colored(COLOR_ITEM, self.spell or "?") end,
 }
